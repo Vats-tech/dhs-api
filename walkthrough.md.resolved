@@ -1,0 +1,67 @@
+# DHS API — Phase 1 Walkthrough
+
+## What Was Built
+
+Scaffolded the complete Spring Boot backend project at `D:\XProjects\dhs-api` with **46 files** across all modules.
+
+## Project Structure
+
+```
+dhs-api/
+├── pom.xml                              → Maven config with all dependencies
+├── docker-compose.yml                   → PostgreSQL + Redis + MailHog
+├── mvnw.cmd                             → Maven wrapper (no global Maven needed)
+├── README.md                            → Project docs
+├── .gitignore
+└── src/
+    ├── main/java/com/dhs/api/
+    │   ├── DhsApplication.java          → Entry point
+    │   ├── config/                      → SecurityConfig, CorsConfig
+    │   ├── auth/                        → AuthController, AuthService, JWT
+    │   ├── user/                        → User entity + repository
+    │   ├── contact/                     → Contact entity + repository
+    │   ├── message/                     → Message entity + repository + enums
+    │   ├── switchengine/                → SwitchConfig entity + repository
+    │   ├── notification/                → DeliveryLog entity + repository
+    │   └── common/                      → ApiResponse, exceptions, ActivityLog
+    ├── main/resources/
+    │   ├── application.yml              → Main config
+    │   ├── application-dev.yml          → Dev profile
+    │   ├── application-prod.yml         → Prod profile (env vars)
+    │   └── db/migration/               → 5 Flyway migration scripts
+    └── test/                            → Test config + context test
+```
+
+## Key Components
+
+| Component | Files | What It Does |
+|-----------|-------|-------------|
+| **JPA Entities** | 7 entities, 4 enums | [User](file:///D:/XProjects/dhs-api/src/main/java/com/dhs/api/user/entity/User.java#12-56), [Contact](file:///D:/XProjects/dhs-api/src/main/java/com/dhs/api/contact/entity/Contact.java#11-41), [Message](file:///D:/XProjects/dhs-api/src/main/java/com/dhs/api/message/entity/Message.java#15-67), [SwitchConfig](file:///D:/XProjects/dhs-api/src/main/java/com/dhs/api/switchengine/entity/SwitchConfig.java#10-49), [DeliveryLog](file:///D:/XProjects/dhs-api/src/main/java/com/dhs/api/notification/entity/DeliveryLog.java#12-57), [ActivityLog](file:///D:/XProjects/dhs-api/src/main/java/com/dhs/api/common/entity/ActivityLog.java#11-38) + type enums |
+| **Flyway Migrations** | V1–V5 | Creates all tables with indexes and foreign keys |
+| **Repositories** | 6 repos | Spring Data JPA repos with custom queries for switch scanning |
+| **JWT Auth** | [JwtTokenProvider](file:///D:/XProjects/dhs-api/src/main/java/com/dhs/api/auth/jwt/JwtTokenProvider.java#18-100), [JwtAuthenticationFilter](file:///D:/XProjects/dhs-api/src/main/java/com/dhs/api/auth/jwt/JwtAuthenticationFilter.java#20-75) | Token generation/validation, request filtering |
+| **Spring Security** | [SecurityConfig](file:///D:/XProjects/dhs-api/src/main/java/com/dhs/api/config/SecurityConfig.java#22-69) | Stateless JWT, public auth endpoints, bcrypt |
+| **Auth Module** | [AuthController](file:///D:/XProjects/dhs-api/src/main/java/com/dhs/api/auth/controller/AuthController.java#12-42), [AuthService](file:///D:/XProjects/dhs-api/src/main/java/com/dhs/api/auth/service/AuthService.java#23-131) | Register, login (auto check-in), refresh tokens |
+| **Exception Handling** | [GlobalExceptionHandler](file:///D:/XProjects/dhs-api/src/main/java/com/dhs/api/common/exception/GlobalExceptionHandler.java#17-89) | Consistent error responses for all exception types |
+| **Docker Compose** | [docker-compose.yml](file:///D:/XProjects/dhs-api/docker-compose.yml) | PostgreSQL, Redis, MailHog (email testing UI) |
+
+## How To Run
+
+```bash
+# 1. Start databases (after installing Docker)
+docker-compose up -d
+
+# 2. Run the API
+mvnw.cmd spring-boot:run
+
+# 3. Test at
+# API:     http://localhost:8080/api/v1
+# Swagger: http://localhost:8080/api/v1/swagger-ui.html
+# MailHog: http://localhost:8025
+```
+
+## Next Steps
+- **User profile CRUD** (GET/PUT /users/me)
+- **Contacts CRUD** (full module)
+- **Messages CRUD** with AES-256 encryption
+- **Switch engine** (arm/disarm/trigger)

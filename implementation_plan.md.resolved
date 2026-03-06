@@ -1,0 +1,317 @@
+# DHS API — Final Architecture & Design Document
+
+## 1. Project Overview
+
+**DHS** (working name) is a "dead man's switch" app. Users store encrypted messages/wishes. If they fail to check in within a configurable period (default 30 days, min 7 days), the system delivers messages to their designated contacts.
+
+### Key Decisions (Finalized)
+| Decision | Choice |
+|----------|--------|
+| Project name | `dhs-api` |
+| Project location | `D:\XProjects\dhs-api` |
+| Manual trigger | ✅ Yes — with **24-hour delay** + password confirmation + cancellable |
+| Message types | Text, attachments, video — **text-only enabled at launch** |
+| Switch timers | **One global timer** per user (per-message timers in v2) |
+| Contact verification | ❌ No — privacy and legal reasons |
+| Inactivity period | Default 30 days, user-configurable (min 7 days) |
+| Message encryption | ✅ AES-256 at rest |
+| Cancel after trigger | ✅ Yes — cancellable during 24-hour delay window |
+
+---
+
+## 2. Tech Stack
+
+| Layer | Technology |
+|-------|-----------|
+| **Backend** | Java 17+ / Spring Boot 3.x |
+| **Frontend** (later) | React + Vite |
+| **Database** | PostgreSQL 16 |
+| **Cache/Queue** | Redis 7 |
+| **ORM** | Spring Data JPA + Hibernate |
+| **Migrations** | Flyway |
+| **Auth** | Spring Security + JWT |
+| **Scheduling** | Quartz Scheduler |
+| **Email** | Spring Mail + SendGrid |
+| **Storage** | AWS S3 |
+| **API Docs** | SpringDoc OpenAPI (Swagger) |
+| **Build** | Maven |
+| **Containers** | Docker + Docker Compose |
+
+---
+
+## 3. System Architecture
+
+```mermaid
+graph TB
+    subgraph Frontend
+        A[React SPA]
+    end
+
+    subgraph Backend ["Spring Boot API"]
+        B[REST Controllers]
+        C[Service Layer]
+        D[Repository Layer]
+        E[Security Filter Chain]
+        F[Quartz Scheduler]
+        G[Encryption Service]
+    end
+
+    subgraph Data
+        H[(PostgreSQL)]
+        I[(Redis)]
+    end
+
+    subgraph External
+        J[SendGrid]
+        K[AWS S3]
+    end
+
+    A -->|REST API| E --> B --> C --> D --> H
+    C --> I
+    C --> G
+    F -->|Timer Jobs| C
+    C --> J
+    C --> K
+```
+
+---
+
+## 4. Project Structure
+
+```
+dhs-api/
+├── src/main/java/com/dhs/
+│   ├── DhsApplication.java
+│   ├── config/           → Security, Redis, S3, Quartz, CORS configs
+│   ├── auth/             → AuthController, AuthService, JWT provider, DTOs
+│   ├── user/             → UserController, UserService, User entity, DTOs
+│   ├── contact/          → ContactController, ContactService, Contact entity
+│   ├── message/          → MessageController, MessageService, Message entity
+│   ├── switchengine/     → SwitchService, CheckInService, Quartz jobs, SwitchConfig entity
+│   ├── notification/     → NotificationService, EmailService, DeliveryLog
+│   ├── storage/          → StorageService, FileController
+│   ├── encryption/       → EncryptionService (AES-256)
+│   └── common/           → GlobalExceptionHandler, ApiResponse, utils
+├── src/main/resources/
+│   ├── application.yml / application-dev.yml / application-prod.yml
+│   └── db/migration/     → Flyway SQL scripts
+├── docker-compose.yml
+├── Dockerfile
+└── pom.xml
+```
+
+---
+
+## 5. Database Schema
+
+```mermaid
+erDiagram
+    USERS {
+        uuid id PK
+        string email UK
+        string password_hash
+        string full_name
+        string phone
+        string date_of_birth
+        string country
+        timestamp last_check_in
+        boolean is_active
+        timestamp created_at
+        timestamp updated_at
+    }
+
+    SWITCH_CONFIG {
+        uuid id PK
+        uuid user_id FK UK
+        int inactivity_days "default 30, min 7"
+        int warning_days_before "default 5"
+        enum status "ARMED, DISARMED, TRIGGERED, WARNING_SENT, PENDING_TRIGGER"
+        timestamp next_deadline
+        timestamp triggered_at
+    }
+
+    CONTACTS {
+        uuid id PK
+        uuid user_id FK
+        string name
+        string email
+        string phone
+        string relationship
+        timestamp created_at
+    }
+
+    MESSAGES {
+        uuid id PK
+        uuid user_id FK
+        string title
+        blob encrypted_content "AES-256 encrypted"
+        enum message_type "TEXT, ATTACHMENT, VIDEO"
+        boolean is_enabled "only TEXT enabled at launch"
+        string attachment_url
+        timestamp created_at
+        timestamp updated_at
+    }
+
+    MESSAGE_RECIPIENTS {
+        uuid id PK
+        uuid message_id FK
+        uuid contact_id FK
+    }
+
+    DELIVERY_LOG {
+        uuid id PK
+        uuid message_id FK
+        uuid contact_id FK
+        enum channel "EMAIL"
+        enum status "PENDING, SENT, FAILED, CANCELLED"
+        int retry_count
+        timestamp sent_at
+    }
+
+    ACTIVITY_LOG {
+        uuid id PK
+        uuid user_id FK
+        string action
+        string ip_address
+        timestamp created_at
+    }
+
+    USERS ||--o| SWITCH_CONFIG : "has one"
+    USERS ||--o{ CONTACTS : "has many"
+    USERS ||--o{ MESSAGES : "has many"
+    USERS ||--o{ ACTIVITY_LOG : "has many"
+    MESSAGES ||--o{ MESSAGE_RECIPIENTS : "assigned to"
+    CONTACTS ||--o{ MESSAGE_RECIPIENTS : "receives"
+    MESSAGES ||--o{ DELIVERY_LOG : "tracked"
+    CONTACTS ||--o{ DELIVERY_LOG : "tracked"
+```
+
+---
+
+## 6. Manual Trigger — 24-Hour Safety Mechanism
+
+```mermaid
+sequenceDiagram
+    participant U as User
+    participant API as API
+    participant DB as Database
+    participant Q as Quartz
+
+    U->>API: POST /switch/trigger (+ password confirmation)
+    API->>API: Verify password
+    API->>DB: Set status = PENDING_TRIGGER, triggered_at = now()
+    API-->>U: "Trigger scheduled. Messages will be sent in 24 hours. You can cancel anytime."
+
+    Note over Q: 24 hours later...
+    Q->>DB: Check PENDING_TRIGGER where triggered_at + 24h < now()
+
+    alt User cancelled
+        Q->>DB: Status already = ARMED (user cancelled)
+        Q-->>Q: Skip
+    else Still PENDING_TRIGGER
+        Q->>DB: Load messages + contacts
+        Q->>Q: Send all messages via email
+        Q->>DB: Status = TRIGGERED, log deliveries
+    end
+```
+
+> [!IMPORTANT]
+> **Safety layers**: Password re-entry → 24-hour delay → cancellable → confirmation emails to user during the 24h window
+
+---
+
+## 7. API Endpoints
+
+### Auth
+| Method | Endpoint | Description |
+|--------|----------|-------------|
+| POST | `/api/v1/auth/register` | Register (name, email, password, phone) |
+| POST | `/api/v1/auth/login` | Login → JWT |
+| POST | `/api/v1/auth/refresh` | Refresh token |
+| POST | `/api/v1/auth/forgot-password` | Password reset email |
+| POST | `/api/v1/auth/reset-password` | Reset with token |
+
+### Users
+| Method | Endpoint | Description |
+|--------|----------|-------------|
+| GET | `/api/v1/users/me` | Get profile |
+| PUT | `/api/v1/users/me` | Update profile (DOB, country, etc.) |
+| POST | `/api/v1/users/me/check-in` | Manual check-in |
+| DELETE | `/api/v1/users/me` | Delete account |
+
+### Contacts
+| Method | Endpoint | Description |
+|--------|----------|-------------|
+| GET | `/api/v1/contacts` | List contacts |
+| POST | `/api/v1/contacts` | Add contact |
+| PUT | `/api/v1/contacts/{id}` | Update |
+| DELETE | `/api/v1/contacts/{id}` | Remove |
+
+### Messages
+| Method | Endpoint | Description |
+|--------|----------|-------------|
+| GET | `/api/v1/messages` | List messages |
+| POST | `/api/v1/messages` | Create message |
+| GET | `/api/v1/messages/{id}` | Get (decrypted for owner) |
+| PUT | `/api/v1/messages/{id}` | Update |
+| DELETE | `/api/v1/messages/{id}` | Delete |
+| POST | `/api/v1/messages/{id}/recipients` | Assign contacts |
+
+### Switch
+| Method | Endpoint | Description |
+|--------|----------|-------------|
+| GET | `/api/v1/switch/status` | Timer status + deadline |
+| PUT | `/api/v1/switch/config` | Update inactivity days (min 7) |
+| POST | `/api/v1/switch/arm` | Arm the switch |
+| POST | `/api/v1/switch/disarm` | Disarm |
+| POST | `/api/v1/switch/trigger` | Manual trigger (24h delay) |
+| POST | `/api/v1/switch/cancel-trigger` | Cancel pending trigger |
+
+### Files (built but disabled)
+| Method | Endpoint | Description |
+|--------|----------|-------------|
+| POST | `/api/v1/files/upload` | Upload attachment |
+| DELETE | `/api/v1/files/{key}` | Delete file |
+
+---
+
+## 8. Development Phases
+
+### Phase 1 — Foundation (Start here)
+- Spring Boot project scaffolding at `D:\XProjects\dhs-api`
+- Docker Compose (PostgreSQL + Redis)
+- Flyway migrations for all tables
+- JPA entities, global exception handler, API response wrapper
+
+### Phase 2 — Auth & Users
+- Spring Security + JWT
+- Register / Login / Refresh / Password reset
+- User profile CRUD + check-in endpoint
+
+### Phase 3 — Core CRUD
+- Contacts CRUD
+- Messages CRUD with AES-256 encryption
+- Message-recipient assignment
+
+### Phase 4 — Switch Engine
+- Switch config (arm/disarm, set timer)
+- Auto check-in on login
+- Quartz job: deadline scanner (hourly)
+- Warning emails → 24h trigger delay → delivery
+- Manual trigger with 24h safety delay
+- Cancel trigger endpoint
+
+### Phase 5 — React Frontend
+### Phase 6 — Polish & Launch
+
+---
+
+## Verification Plan
+
+### Automated Tests
+- `./mvnw test` — JUnit 5 + Mockito for services
+- Testcontainers for integration tests with real PostgreSQL
+
+### Manual
+- Swagger UI at `/swagger-ui.html` for endpoint testing
+- Set short timer (2 min) to verify trigger flow end-to-end

@@ -1,0 +1,40 @@
+spring:
+  datasource:
+    url: jdbc:postgresql://localhost:5432/deadhandswitch_test
+    username: dhs_user
+    password: dhs_password
+
+  jpa:
+    hibernate:
+      ddl-auto: create-drop
+    show-sql: true
+
+  flyway:
+    enabled: false
+
+  data:
+    redis:
+      host: localhost
+      port: 6379
+
+  mail:
+    host: localhost
+    port: 1025
+
+logging:
+  level:
+    com.dhs.api: DEBUG
+
+app:
+  jwt:
+    secret: dGVzdC1zZWNyZXQta2V5LWZvci1kZXZlbG9wbWVudC1vbmx5LW11c3QtYmUtYXQtbGVhc3QtMjU2LWJpdHM=
+    access-token-expiration-ms: 900000
+    refresh-token-expiration-ms: 604800000
+  switch:
+    default-inactivity-days: 30
+    minimum-inactivity-days: 7
+    warning-days-before: 5
+    trigger-delay-hours: 24
+    scanner-cron: "0 0 * * * ?"
+  encryption:
+    secret: dGVzdC1lbmNyeXB0aW9uLWtleS1mb3ItdGVzdGluZy1vbmx5
