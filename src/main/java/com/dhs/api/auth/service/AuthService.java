@@ -40,14 +40,17 @@ public class AuthService {
      */
     @Transactional
     public AuthResponse register(RegisterRequest request) {
+        // Normalize email first
+        String normalizedEmail = request.getEmail().toLowerCase().trim();
+
         // Check if email already taken
-        if (userRepository.existsByEmail(request.getEmail())) {
+        if (userRepository.existsByEmail(normalizedEmail)) {
             throw new BadRequestException("Email is already registered");
         }
 
         // Create user
         User user = User.builder()
-                .email(request.getEmail().toLowerCase().trim())
+                .email(normalizedEmail)
                 .passwordHash(passwordEncoder.encode(request.getPassword()))
                 .fullName(request.getFullName().trim())
                 .phone(request.getPhone())
@@ -88,16 +91,19 @@ public class AuthService {
      * @return a response entity containing the authentication result
      */
     public AuthResponse login(LoginRequest request) {
+        // Normalize email
+        String normalizedEmail = request.getEmail().toLowerCase().trim();
+
         // Authenticate via Spring Security
         authenticationManager.authenticate(
                 new UsernamePasswordAuthenticationToken(
-                        request.getEmail().toLowerCase().trim(),
+                        normalizedEmail,
                         request.getPassword()
                 )
         );
 
         // Load user
-        User user = userRepository.findByEmail(request.getEmail().toLowerCase().trim())
+        User user = userRepository.findByEmail(normalizedEmail)
                 .orElseThrow(() -> new BadRequestException("Invalid credentials"));
 
         // Update last check-in (login counts as check-in)
